@@ -62,25 +62,38 @@ function Wait-Page([string]$Title, [int]$Page, [int]$Degrees) {
 }
 
 function Confirm-Save {
-    # Only interact with this viewer's own native Save As dialog.
-    $root = [Windows.Automation.AutomationElement]::RootElement
-    $byProcess = [Windows.Automation.PropertyCondition]::new(
-        [Windows.Automation.AutomationElement]::ProcessIdProperty, [int]$app.Id)
+    # Owned common dialogs may be nested under the main UIA element, rather
+    # than appearing as children of the desktop. Follow this app's owner chain.
+    Add-Type -Name Dialog -Namespace Smoke -MemberDefinition @'
+[DllImport("user32.dll")]
+public static extern IntPtr GetLastActivePopup(IntPtr owner);
+[DllImport("user32.dll")]
+public static extern IntPtr GetDlgItem(IntPtr dialog, int id);
+'@
     $byId = [Windows.Automation.PropertyCondition]::new(
         [Windows.Automation.AutomationElement]::AutomationIdProperty, '1')
     $timer = [Diagnostics.Stopwatch]::StartNew()
-    while ($timer.Elapsed.TotalSeconds -lt 12) {
-        Start-Sleep -Milliseconds 125
-        foreach ($window in $root.FindAll([Windows.Automation.TreeScope]::Children, $byProcess)) {
-            if ($window.Current.Name -ne 'Save a new PDF') { continue }
-            $button = $window.FindFirst([Windows.Automation.TreeScope]::Descendants, $byId)
-            if ($button -and $button.Current.IsEnabled) {
-                $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
-                return
-            }
+    $state = 'no popup'
+    while ($timer.Elapsed.TotalSeconds -lt 15) {
+        Start-Sleep -Milliseconds 150
+        $hwnd = [Smoke.Dialog]::GetLastActivePopup($owner)
+        if ($hwnd -eq [IntPtr]::Zero -or $hwnd -eq $owner) { continue }
+        $dialog = [Windows.Automation.AutomationElement]::FromHandle($hwnd)
+        $state = "popup '$($dialog.Current.Name)'"
+        if ($dialog.Current.ProcessId -ne $app.Id -or $dialog.Current.Name -ne 'Save a new PDF') { continue }
+        $handle = [Smoke.Dialog]::GetDlgItem($hwnd, 1)
+        if ($handle -ne [IntPtr]::Zero) {
+            $button = [Windows.Automation.AutomationElement]::FromHandle($handle)
+        } else {
+            $button = $dialog.FindFirst([Windows.Automation.TreeScope]::Descendants, $byId)
         }
+        if (!$button) { $state += ', missing Save'; continue }
+        $state += ", '$($button.Current.Name)' enabled=$($button.Current.IsEnabled)"
+        if (!$button.Current.IsEnabled) { continue }
+        $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+        return
     }
-    throw 'Save dialog did not become ready.'
+    throw "Save dialog did not become ready ($state)."
 }
 
 function Save-WindowImage([string]$Target) {
@@ -113,9 +126,13 @@ $pdf = Join-Path $work 'Field Notes.pdf'
 $app = $null
 try {
     & "$PSScriptRoot/Fixture.ps1" -Path $pdf
+    $clock = [Diagnostics.Stopwatch]::StartNew()
     $app = Start-Process -FilePath (Resolve-Path -LiteralPath $Exe).Path -ArgumentList ('"{0}"' -f $pdf) -PassThru
     $hash = (Get-FileHash -LiteralPath $pdf).Hash
     Wait-Page 'Field Notes.pdf' 1 0
+    $clock.Stop()
+    $app.Refresh()
+    Write-Host ("First page observed after {0} ms (includes UI automation). Working set {1:N1} MiB, private bytes {2:N1} MiB." -f $clock.ElapsedMilliseconds, ($app.WorkingSet64 / 1MB), ($app.PrivateMemorySize64 / 1MB))
     Invoke-Button NextButton
     Wait-Page 'Field Notes.pdf' 2 0
     $null = Wait-Button NextButton $false
@@ -138,6 +155,7 @@ try {
     Wait-Page 'Field Notes.pdf' 2 0
     Invoke-Button RotateRightButton
     Wait-Page 'Field Notes.pdf' 2 90
+    $owner = $app.MainWindowHandle
     Invoke-Button SaveButton
     Confirm-Save
     Wait-Page 'Field Notes - upright.pdf' 2 0

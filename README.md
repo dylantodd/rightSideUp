@@ -33,6 +33,13 @@ The mouse wheel scrolls down a tall page and advances at the edge. The fit butto
 
 **Rotations are temporary until you save a copy.** Reset clears all turns. Closing the window or opening another document discards temporary turns without prompting. Saving writes a new file, preserves the page contents as PDF objects and refuses to replace an existing file.
 
+<details>
+<summary>See the dark theme with the page fitted to the window width</summary>
+
+![RightSideUp in dark mode at fit width](docs/Reader-dark.png)
+
+</details>
+
 ## Scope
 
 This preview displays one page at a time. It has no text selection, search, printing, form editing or password prompt. Use another tool for documents that require signature verification or interactive forms. The writer rejects detected protected or signed PDFs. A malformed file or a format the writer cannot handle may still be readable.
