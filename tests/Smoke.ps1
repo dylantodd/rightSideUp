@@ -51,7 +51,16 @@ function Wait-Page([string]$Title, [int]$Page, [int]$Degrees) {
         Start-Sleep -Milliseconds 125
         $app.Refresh()
         if ($app.HasExited) { throw "Viewer exited while rendering $expected" }
-        if (!$app.MainWindowHandle.ToInt64() -or !$app.MainWindowTitle.Contains($Title)) { continue }
+        if (!$app.MainWindowHandle.ToInt64() -or !$app.MainWindowTitle.Contains($Title)) {
+            if ($Title -eq 'Field Notes - upright.pdf') {
+                $popup = [Smoke.Dialog]::GetLastActivePopup($owner)
+                if ($popup -ne [IntPtr]::Zero -and $popup -ne $owner) {
+                    $window = [Windows.Automation.AutomationElement]::FromHandle($popup)
+                    $actual = $window.Current.Name
+                }
+            }
+            continue
+        }
         $window = [Windows.Automation.AutomationElement]::FromHandle($app.MainWindowHandle)
         $image = $window.FindFirst([Windows.Automation.TreeScope]::Descendants, $condition)
         if (!$image) { continue }
@@ -69,9 +78,9 @@ function Confirm-Save {
 public static extern IntPtr GetLastActivePopup(IntPtr owner);
 [DllImport("user32.dll")]
 public static extern IntPtr GetDlgItem(IntPtr dialog, int id);
+[DllImport("user32.dll")]
+public static extern bool PostMessage(IntPtr window, uint message, IntPtr command, IntPtr control);
 '@
-    $byId = [Windows.Automation.PropertyCondition]::new(
-        [Windows.Automation.AutomationElement]::AutomationIdProperty, '1')
     $timer = [Diagnostics.Stopwatch]::StartNew()
     $state = 'no popup'
     while ($timer.Elapsed.TotalSeconds -lt 15) {
@@ -82,15 +91,14 @@ public static extern IntPtr GetDlgItem(IntPtr dialog, int id);
         $state = "popup '$($dialog.Current.Name)'"
         if ($dialog.Current.ProcessId -ne $app.Id -or $dialog.Current.Name -ne 'Save a new PDF') { continue }
         $handle = [Smoke.Dialog]::GetDlgItem($hwnd, 1)
-        if ($handle -ne [IntPtr]::Zero) {
-            $button = [Windows.Automation.AutomationElement]::FromHandle($handle)
-        } else {
-            $button = $dialog.FindFirst([Windows.Automation.TreeScope]::Descendants, $byId)
+        # The shell's native default button may not expose UIA InvokePattern.
+        # Ask this dialog to execute IDOK without relying on keyboard focus.
+        if (!$dialog.Current.IsEnabled) { continue }
+        Start-Sleep -Milliseconds 350
+        if (![Smoke.Dialog]::PostMessage($hwnd, 0x0111, [IntPtr]1, $handle)) {
+            throw 'Unable to confirm the sample output path.'
         }
-        if (!$button) { $state += ', missing Save'; continue }
-        $state += ", '$($button.Current.Name)' enabled=$($button.Current.IsEnabled)"
-        if (!$button.Current.IsEnabled) { continue }
-        $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+        Write-Host 'Confirmed the native Save dialog for the sample.'
         return
     }
     throw "Save dialog did not become ready ($state)."
