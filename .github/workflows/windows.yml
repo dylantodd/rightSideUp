@@ -36,5 +36,5 @@ jobs:
         if: always()
         with:
           name: Window
-          path: artifacts/Reader.png
+          path: artifacts/Reader*.png
           if-no-files-found: ignore

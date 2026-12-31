@@ -5,6 +5,7 @@ using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
@@ -22,6 +23,7 @@ public partial class MainWindow : Window
     private bool busy;
     private bool closed;
     private bool saving;
+    private bool pageError;
     private int generation;
     private readonly SemaphoreSlim renderGate = new(1);
     private readonly DispatcherTimer resizeDelay = new() { Interval = TimeSpan.FromMilliseconds(105) };
@@ -88,6 +90,7 @@ public partial class MainWindow : Window
             Reader.Focus();
             PageTotal.Text = "/ " + session.Count;
             Title = Path.GetFileName(session.FilePath) + "  ·  RightSideUp";
+            pageError = false;
             Status.Text = saved ? "Saved and opened " + Path.GetFileName(path) : Path.GetFileName(path);
             Status.ToolTip = session.FilePath;
             UpdateControls();
@@ -151,11 +154,15 @@ public partial class MainWindow : Window
     {
         if (session == null || busy || turns.Count == 0) return;
         var original = session.FilePath;
+        string folder = Path.GetDirectoryName(original)!;
+        string stem = Path.GetFileNameWithoutExtension(original) + " - upright";
+        string name = stem + ".pdf";
+        for (int n = 2; File.Exists(Path.Combine(folder, name)); n++)
+            name = $"{stem} ({n}).pdf";
         var picker = new SaveFileDialog
         {
             Title = "Save a new PDF", Filter = "PDF documents|*.pdf", DefaultExt = ".pdf",
-            InitialDirectory = Path.GetDirectoryName(original),
-            FileName = Path.GetFileNameWithoutExtension(original) + " - upright.pdf",
+            InitialDirectory = folder, FileName = name,
             OverwritePrompt = false
         };
         picker.FileOk += (_, args) =>
@@ -200,6 +207,7 @@ public partial class MainWindow : Window
     {
         if (session == null || closed || busy) return;
         resizeDelay.Stop();
+        if (resetScroll) AutomationProperties.SetName(Paper, "Loading page");
         int request = ++generation;
         await renderGate.WaitAsync();
         try
@@ -220,8 +228,10 @@ public partial class MainWindow : Window
             FitIcon.Data = Geometry.Parse(fit == Fit.Page
                 ? "M2 3 V15 M16 3 V15 M4.5 9 H13.5 M7 6.5 L4.5 9 7 11.5 M11 6.5 L13.5 9 11 11.5"
                 : "M4 1.5 H14 V16.5 H4 Z M7 5 H11 M7 8 H11 M7 11 H9");
+            // Oversample small on-screen text, within the same decoded pixel budget.
+            double density = scale * VisualTreeHelper.GetDpi(this).DpiScaleX;
             var width = ViewMath.RasterWidth(size.Width, size.Height,
-                scale * VisualTreeHelper.GetDpi(this).DpiScaleX);
+                density < 1 ? Math.Min(1, density * 1.6) : density);
             var image = await PdfSession.RenderAsync(page, width, turn);
             if (closed || request != generation) return;
             double oldX = (Reader.HorizontalOffset + Reader.ViewportWidth / 2) / Math.Max(1, Reader.ExtentWidth);
@@ -229,6 +239,12 @@ public partial class MainWindow : Window
             Paper.Width = w * scale;
             Paper.Height = h * scale;
             Paper.Source = image;
+            AutomationProperties.SetName(Paper, $"Page {index + 1} of {session.Count}, rotation adjustment {turn * 90} degrees");
+            if (pageError)
+            {
+                Status.Text = Path.GetFileName(session.FilePath);
+                pageError = false;
+            }
             Reader.UpdateLayout();
             Reader.ScrollToHorizontalOffset(resetScroll ? Reader.ScrollableWidth / 2 :
                 oldX * Reader.ExtentWidth - Reader.ViewportWidth / 2);
@@ -240,6 +256,8 @@ public partial class MainWindow : Window
         {
             if (closed || request != generation) return;
             Paper.Source = null;
+            pageError = true;
+            AutomationProperties.SetName(Paper, "Page unavailable");
             Status.Text = $"Couldn't display page {index + 1}. {ex.Message}";
         }
         finally { renderGate.Release(); }

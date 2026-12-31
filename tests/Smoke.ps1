@@ -41,7 +41,49 @@ function Invoke-Button([string]$Id) {
     $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
 }
 
-function Save-WindowImage {
+function Wait-Page([string]$Title, [int]$Page, [int]$Degrees) {
+    $expected = "Page $Page of 2, rotation adjustment $Degrees degrees"
+    $condition = [Windows.Automation.PropertyCondition]::new(
+        [Windows.Automation.AutomationElement]::AutomationIdProperty, 'Paper')
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    $actual = 'not rendered'
+    while ($timer.Elapsed.TotalSeconds -lt 15) {
+        Start-Sleep -Milliseconds 125
+        $app.Refresh()
+        if ($app.HasExited) { throw "Viewer exited while rendering $expected" }
+        if (!$app.MainWindowHandle.ToInt64() -or !$app.MainWindowTitle.Contains($Title)) { continue }
+        $window = [Windows.Automation.AutomationElement]::FromHandle($app.MainWindowHandle)
+        $image = $window.FindFirst([Windows.Automation.TreeScope]::Descendants, $condition)
+        if (!$image) { continue }
+        $actual = $image.Current.Name
+        if ($actual -eq $expected -and $image.Current.BoundingRectangle.Width -gt 10) { return }
+    }
+    throw "Expected $expected in $Title. Got $actual in $($app.MainWindowTitle)."
+}
+
+function Confirm-Save {
+    # Only interact with this viewer's own native Save As dialog.
+    $root = [Windows.Automation.AutomationElement]::RootElement
+    $byProcess = [Windows.Automation.PropertyCondition]::new(
+        [Windows.Automation.AutomationElement]::ProcessIdProperty, [int]$app.Id)
+    $byId = [Windows.Automation.PropertyCondition]::new(
+        [Windows.Automation.AutomationElement]::AutomationIdProperty, '1')
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    while ($timer.Elapsed.TotalSeconds -lt 12) {
+        Start-Sleep -Milliseconds 125
+        foreach ($window in $root.FindAll([Windows.Automation.TreeScope]::Children, $byProcess)) {
+            if ($window.Current.Name -ne 'Save a new PDF') { continue }
+            $button = $window.FindFirst([Windows.Automation.TreeScope]::Descendants, $byId)
+            if ($button -and $button.Current.IsEnabled) {
+                $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+                return
+            }
+        }
+    }
+    throw 'Save dialog did not become ready.'
+}
+
+function Save-WindowImage([string]$Target) {
     Add-Type -AssemblyName System.Drawing
     Add-Type -Name Window -Namespace Smoke -MemberDefinition @'
 [DllImport("user32.dll")]
@@ -59,7 +101,7 @@ public static extern bool PrintWindow(IntPtr window, IntPtr dc, uint flags);
                 if (![Smoke.Window]::PrintWindow($app.MainWindowHandle, $dc, 2)) { throw 'PrintWindow failed' }
             } finally { $graphics.ReleaseHdc($dc) }
         } finally { $graphics.Dispose() }
-        $path = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Screenshot)
+        $path = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Target)
         [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($path))
         $image.Save($path, [Drawing.Imaging.ImageFormat]::Png)
     } finally { $image.Dispose() }
@@ -72,17 +114,36 @@ $app = $null
 try {
     & "$PSScriptRoot/Fixture.ps1" -Path $pdf
     $app = Start-Process -FilePath (Resolve-Path -LiteralPath $Exe).Path -ArgumentList ('"{0}"' -f $pdf) -PassThru
+    $hash = (Get-FileHash -LiteralPath $pdf).Hash
+    Wait-Page 'Field Notes.pdf' 1 0
     Invoke-Button NextButton
+    Wait-Page 'Field Notes.pdf' 2 0
     $null = Wait-Button NextButton $false
     $null = Wait-Button SaveButton $false
     Invoke-Button RotateRightButton
+    Wait-Page 'Field Notes.pdf' 2 90
     $null = Wait-Button SaveButton $true
     if ($Screenshot) {
-        try { Save-WindowImage } catch { Write-Warning "Screenshot unavailable: $_" }
+        try { Save-WindowImage $Screenshot } catch { Write-Warning "Screenshot unavailable: $_" }
+        Invoke-Button ThemeButton
+        Invoke-Button FitButton
+        Wait-Page 'Field Notes.pdf' 2 90
+        $alternate = [IO.Path]::ChangeExtension($Screenshot, 'Alternate.png')
+        try { Save-WindowImage $alternate } catch { Write-Warning "Screenshot unavailable: $_" }
+        Invoke-Button FitButton
+        Wait-Page 'Field Notes.pdf' 2 90
     }
     Invoke-Button ResetButton
     $null = Wait-Button SaveButton $false
-    Write-Host 'Passed PDF launch, navigation, rotation and reset.'
+    Wait-Page 'Field Notes.pdf' 2 0
+    Invoke-Button RotateRightButton
+    Wait-Page 'Field Notes.pdf' 2 90
+    Invoke-Button SaveButton
+    Confirm-Save
+    Wait-Page 'Field Notes - upright.pdf' 2 0
+    if (!(Test-Path -LiteralPath (Join-Path $work 'Field Notes - upright.pdf'))) { throw 'Missing output' }
+    if ($hash -ne (Get-FileHash -LiteralPath $pdf).Hash) { throw 'Original was altered' }
+    Write-Host 'Passed launch, rendering, navigation, rotation, reset, save copy and reopen.'
 } finally {
     if ($app -and !$app.HasExited) {
         $app.Kill()

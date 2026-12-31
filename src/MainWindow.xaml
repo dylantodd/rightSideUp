@@ -52,7 +52,7 @@
      <Button x:Name="PlusButton" Click="PlusClick" ToolTip="Zoom in   +" AutomationProperties.Name="Zoom in">
       <Path Data="M3 9 H15 M9 3 V15"/>
      </Button>
-     <Button x:Name="FitButton" Click="FitClick" AutomationProperties.Name="Toggle fit page or width">
+     <Button x:Name="FitButton" AutomationProperties.AutomationId="FitButton" Click="FitClick" AutomationProperties.Name="Toggle fit page or width">
       <Path x:Name="FitIcon" Data="M2 3 V15 M16 3 V15 M4.5 9 H13.5 M7 6.5 L4.5 9 7 11.5 M11 6.5 L13.5 9 11 11.5"/>
      </Button>
      <Border Style="{StaticResource Rule}"/>
@@ -102,7 +102,7 @@
                 PreviewMouseWheel="OnWheel">
    <Grid Margin="22" HorizontalAlignment="Center" VerticalAlignment="Center">
     <Border Background="White" BorderBrush="#23000000" BorderThickness="1">
-     <Image x:Name="Paper" Stretch="Fill" RenderOptions.BitmapScalingMode="HighQuality"
+     <Image x:Name="Paper" AutomationProperties.AutomationId="Paper" Stretch="Fill" RenderOptions.BitmapScalingMode="HighQuality"
             MouseLeftButtonDown="PanStart" MouseLeftButtonUp="PanEnd" MouseMove="PanMove"
             LostMouseCapture="PanLost" AutomationProperties.Name="PDF page"/>
     </Border>
@@ -112,7 +112,7 @@
   <Border Grid.Row="2" x:Name="BottomBar" Padding="16,3,10,3" BorderThickness="0,1,0,0"
           BorderBrush="{DynamicResource Line}" Background="{DynamicResource Panel}">
    <DockPanel LastChildFill="True">
-    <Button x:Name="ThemeButton" DockPanel.Dock="Right" Height="29" Click="ThemeClick" AutomationProperties.Name="Switch theme">
+    <Button x:Name="ThemeButton" AutomationProperties.AutomationId="ThemeButton" DockPanel.Dock="Right" Height="29" Click="ThemeClick" AutomationProperties.Name="Switch theme">
      <Path x:Name="ThemeIcon"/>
     </Button>
     <StackPanel x:Name="ChangePanel" DockPanel.Dock="Right" Orientation="Horizontal" Visibility="Collapsed">
